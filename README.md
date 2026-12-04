@@ -73,3 +73,8 @@ kubectl apply -k deploy/grafana   # ConfigMap (sidecar label grafana_dashboard=1
 - Ratios are the doc's minimums for one tenant and default config. The `+50%` columns add the doc's headroom for traffic peaks.
   Ruler is sized for internal mode. Store-gateway disk scales with `--retention-days` and the scrape interval
   (about 13 GB per 1M series at 15s/365d).
+
+## Sizing plan
+
+`plan/` holds the scripts behind the concrete plan for our clusters: Mimir and Loki pods per component, node
+packing, and an EKS variant with rough cost. See [plan/README.md](plan/README.md).
