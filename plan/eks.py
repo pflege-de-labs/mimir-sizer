@@ -42,7 +42,8 @@ def main():
             price = PRICE_H["m7g.2xlarge"] * H * count * ((1 - SAVINGS_PLAN) if want else (1 - SPOT_DISCOUNT))
             cost += price
             print(f"  ~${price:,.0f}/month ({'1y compute savings plan' if want else 'Spot'})")
-        assert max(m for _, m, *_ in MIMIR[name].values()) <= umem, "largest pod does not fit one node"
+        big = [(c, m) for _, c, m, *_ in list(MIMIR[name].values()) + list(LOKI.values())]
+        assert max(c for c, _ in big) <= ucpu and max(m for _, m in big) <= umem, "largest pod does not fit one node"
         pvc = sum(n * p for n, _, _, p, _ in MIMIR[name].values()) + sum(n * p for n, _, _, p in LOKI.values())
         s3 = mimir_tb[name] + loki_tb
         extra = EKS_MONTH + pvc * GP3_GB + s3 * 1000 * S3_GB
