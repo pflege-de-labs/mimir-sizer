@@ -9,6 +9,7 @@ Docs: https://grafana.com/docs/loki/latest/setup/size/
       https://grafana.com/docs/loki/latest/configure/bp-configure/
 Run: python3 plan/loki.py
 """
+import math
 
 # increase(loki_write_sent_{bytes,entries}_total[24h]) per cluster, OaaS pipeline: (bytes, lines)
 SENT_24H = {"production": (26.51e9, 92.4e6), "staging": (25.33e9, 78.3e6), "management": (4.44e9, 10.9e6)}
@@ -63,7 +64,7 @@ def main():
     print("|---|---:|---:|---:|---:|---:|---:|---:|")
     for c, (b, l) in SENT_24H.items():
         loc = SENT_24H_LOCAL.get(c, (0, 0))[0]
-        print(f"| {c} | {b/1e9:.1f} | {l/1e6:.1f}M | {AVG_7D[c][0]/1e9:.1f} | {PEAK[c][0]} | {PEAK[c][1]:,} | {loc/1e9:.1f} | {max(2, round(PEAK[c][0] * 2))} |")
+        print(f"| {c} | {b/1e9:.1f} | {l/1e6:.1f}M | {AVG_7D[c][0]/1e9:.1f} | {PEAK[c][0]} | {PEAK[c][1]:,} | {loc/1e9:.1f} | {max(2, math.ceil(PEAK[c][0] * 2))} |")
 
     store = {c: b * RETENTION[c] / COMPRESSION / 1e12 for c, (b, _) in SENT_24H.items()}
     print(f"object storage @ {COMPRESSION}:1, retention {RETENTION}: {sum(store.values()):.2f} TB "

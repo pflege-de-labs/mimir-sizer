@@ -1,7 +1,7 @@
 # Sizing plan: Mimir, Loki and EKS nodes
 
 Scripts that turn measured inputs into the recommendations in the Confluence write-up
-(INFRA space, "Mimir & Loki sizing"). Snapshot: 2026-12-04. Python 3 stdlib only.
+([Mimir & Loki Sizing](https://pflegede.atlassian.net/wiki/spaces/infra/pages/4223729678), INFRA space). Snapshot: 2026-12-04. Python 3 stdlib only.
 
 ```sh
 python3 plan/mimir.py   # Mimir pods per component, node packing on the current clusters
