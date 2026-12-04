@@ -38,11 +38,18 @@ func resource(i int) string {
 	return strings.Join(rows, " or ")
 }
 
-// rwRate (same as the CLI) sums float samples + native histograms sent by remote_write. Separate selectors because
-// rate() drops __name__, so a name-regex selector errors with duplicate labelsets.
-func rwRate(by, sel string) string {
-	s := fmt.Sprintf("sum%s(rate(prometheus_remote_storage_samples_total%s[5m]))", by, sel)
-	h := fmt.Sprintf("sum%s(rate(prometheus_remote_storage_histograms_total%s[5m]))", by, sel)
+// Dedup keys, same as the CLI: Alloy self-metrics scraped twice, Prometheus HA pairs counted once.
+const (
+	alloyKey = "cluster, pod, component_id"
+	promKey  = "cluster, namespace, job"
+	cl       = `cluster=~"$cluster"`
+)
+
+// rwRate (same as the CLI) sums float samples + native histograms sent by remote_write, one series per dedup key.
+// Separate selectors because rate() drops __name__, so a name-regex selector errors with duplicate labelsets.
+func rwRate(by, key, sel string) string {
+	s := fmt.Sprintf("sum%s(max by (%s, url) (rate(prometheus_remote_storage_samples_total%s[5m])))", by, key, sel)
+	h := fmt.Sprintf("sum%s(max by (%s, url) (rate(prometheus_remote_storage_histograms_total%s[5m])))", by, key, sel)
 	return fmt.Sprintf("%s + (%s or %s * 0)", s, h, s) // senders without the histograms counter add 0
 }
 
@@ -104,9 +111,19 @@ func grid(x, y, w, h int) obj { return obj{"x": x, "y": y, "w": w, "h": h} }
 
 func dashboard() obj {
 	alloy := "$alloy_selector"
-	rwBy := rwRate(" by (url) ", "{"+alloy+"}")
+	rwBy := rwRate(" by (url) ", alloyKey, "{"+cl+","+alloy+"}")
+	loki := func(m string) string {
+		return "sum by (host) (max by (" + alloyKey + ", host) (rate(" + m + "{" + cl + "," + alloy + "}[5m])))"
+	}
+	clusters := "label_values(prometheus_remote_write_wal_storage_active_series, cluster)"
 	vars := []obj{
-		{"type": "datasource", "name": "datasource", "label": "Datasource", "query": "prometheus", "refresh": 1},
+		{"type": "datasource", "name": "datasource", "label": "Datasource", "query": "prometheus", "refresh": 1,
+			"description": "Best: the Mimir that Alloy writes to, for all clusters at once"},
+		// allValue ".*" also matches series without a cluster label, so per-cluster Prometheus datasources still work.
+		{"type": "query", "name": "cluster", "label": "Cluster", "datasource": ds, "refresh": 1, "sort": 1,
+			"multi": true, "includeAll": true, "allValue": ".*", "current": obj{"text": []string{"All"}, "value": []string{"$__all"}},
+			"definition": clusters, "query": obj{"qryType": 1, "query": clusters, "refId": "PrometheusVariableQueryEditor-VariableQuery"},
+			"description": "Clusters sized together; All = one shared Mimir"},
 		textbox("rf", "Replication factor", "3", "Ingester replication factor"),
 		textbox("retention_days", "Retention (days)", "365", "Block retention, drives store-gateway disk"),
 		textbox("alloy_selector", "Alloy matchers", "", `Extra matchers for Alloy self-metrics, e.g. job="integrations/alloy"`),
@@ -116,24 +133,27 @@ func dashboard() obj {
 		textbox("ov_scrape_interval", "Override: scrape interval (s)", "0", "0 = derived, else 15"),
 		textbox("ov_qps", "Override: queries/s", "0", "0 = measured"),
 		textbox("ov_rules", "Override: rule evals/s", "0", "0 = measured"),
+		// Alloy first: it scrapes once per cluster, while Prometheus pairs may cover only part of the targets.
 		queryVar("m_series", "Measured active series", measured("",
-			"sum(prometheus_tsdb_head_series)",
-			"sum(prometheus_remote_write_wal_storage_active_series{"+alloy+"})",
+			"sum(max by ("+alloyKey+") (prometheus_remote_write_wal_storage_active_series{"+cl+","+alloy+"}))",
+			"sum(max by ("+promKey+") (prometheus_tsdb_head_series{"+cl+"}))",
 			"sum(cortex_ingester_memory_series) / $rf")),
 		queryVar("m_samples", "Measured samples/s", measured("",
-			rwRate("", `{url=~"$mimir_url_regex",`+alloy+"}"),
-			"sum(rate(cortex_distributor_received_samples_total[5m]))")),
+			rwRate("", alloyKey, `{container!="prometheus",`+cl+`,url=~"$mimir_url_regex",`+alloy+"}"),
+			rwRate("", promKey, `{container="prometheus",`+cl+`,url=~"$mimir_url_regex"}`),
+			"sum(rate(cortex_distributor_received_samples_total[5m]))",
+			"sum(max by ("+promKey+") (rate(prometheus_tsdb_head_samples_appended_total{"+cl+"}[5m])))")),
 		queryVar("qps", "Queries/s", measured("ov_qps",
 			`sum(rate(cortex_query_frontend_queries_total{op=~"query|query_range"}[5m]))`,
-			`sum(rate(prometheus_http_requests_total{handler=~"/api/v1/query(_range)?"}[5m]))`)),
+			`sum(rate(prometheus_http_requests_total{`+cl+`,handler=~"/api/v1/query(_range)?"}[5m]))`)),
 		queryVar("rules", "Rule evals/s", measured("ov_rules",
 			"sum(rate(cortex_prometheus_rule_evaluations_total[5m]))",
-			"sum(rate(prometheus_rule_evaluations_total[5m]))")),
+			"sum(max by ("+promKey+") (sum by ("+promKey+", pod) (rate(prometheus_rule_evaluations_total{"+cl+"}[5m]))))")),
 		queryVar("notifications", "Alert notifications/s", measured("",
-			"sum(rate(alertmanager_alerts_received_total[5m]))",
+			"sum(max by ("+promKey+", status) (rate(alertmanager_alerts_received_total{"+cl+"}[5m])))",
 			"sum(rate(cortex_alertmanager_alerts_received_total[5m]))")),
 		queryVar("firing_alerts", "Firing alerts", measured("",
-			"sum(alertmanager_alerts)", "sum(cortex_alertmanager_alerts)")),
+			"sum(max by ("+promKey+", state) (alertmanager_alerts{"+cl+"}))", "sum(cortex_alertmanager_alerts)")),
 		queryVar("scrape_interval", "Scrape interval (s)",
 			"(vector($ov_scrape_interval) > 0) or (vector($ov_series) / vector($ov_samples) > 0 < +Inf) or (vector($m_series) / vector($m_samples) > 0 < +Inf) or vector(15)"),
 		// Interval comes from the measured pair only; an override of one rescales the other.
@@ -166,7 +186,9 @@ func dashboard() obj {
 		{"id": 1, "type": "text", "title": "About", "gridPos": grid(0, 0, 24, 3), "options": obj{"mode": "markdown", "content": "Sizing per the " +
 			"[Mimir capacity planning guide](https://grafana.com/docs/mimir/latest/manage/run-production-environment/planning-capacity/). " +
 			"Measured inputs are **peaks over the dashboard time range**; unknown inputs are 0 — set the override variables for a new setup. " +
-			"Alloy tables need Alloy self-metrics in the selected datasource."}},
+			"Alloy tables need Alloy self-metrics in the selected datasource.\n\n" +
+			"Best source: the Mimir that Alloy writes to, filtered by **Cluster**. Inputs prefer Alloy remote_write, then Prometheus " +
+			"(HA pairs counted once), then Mimir's own metrics. Alloy self-metrics scraped twice are counted once per pod."}},
 		{"id": 2, "type": "stat", "title": "Inputs", "gridPos": grid(0, 3, 24, 4), "datasource": ds, "targets": inputs,
 			"options":     obj{"textMode": "value_and_name", "colorMode": "none", "graphMode": "none", "reduceOptions": obj{"calcs": []string{"lastNotNull"}}},
 			"fieldConfig": obj{"defaults": obj{"unit": "short", "decimals": 0}, "overrides": []obj{}}},
@@ -183,10 +205,10 @@ func dashboard() obj {
 			unitOverride("short", "now", "peak")),
 		table(6, "Alloy → Loki (loki.write)", "",
 			grid(12, 25, 12, 7), []obj{
-				target("A", "sum by (host) (rate(loki_write_sent_entries_total{"+alloy+"}[5m]))", ""),
-				target("B", peak("sum by (host) (rate(loki_write_sent_entries_total{"+alloy+"}[5m]))"), ""),
-				target("C", "sum by (host) (rate(loki_write_sent_bytes_total{"+alloy+"}[5m]))", ""),
-				target("D", peak("sum by (host) (rate(loki_write_sent_bytes_total{"+alloy+"}[5m]))"), ""),
+				target("A", loki("loki_write_sent_entries_total"), ""),
+				target("B", peak(loki("loki_write_sent_entries_total")), ""),
+				target("C", loki("loki_write_sent_bytes_total"), ""),
+				target("D", peak(loki("loki_write_sent_bytes_total")), ""),
 			}, []obj{{"id": "merge", "options": obj{}}, organize(obj{"Value #A": "entries/s now", "Value #B": "entries/s peak", "Value #C": "bytes/s now", "Value #D": "bytes/s peak"})},
 			append(unitOverride("short", "entries/s now", "entries/s peak"), unitOverride("Bps", "bytes/s now", "bytes/s peak")...)),
 		table(7, "Memcached evictions/s", "Scale out if consistently > 0.",

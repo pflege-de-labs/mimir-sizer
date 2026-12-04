@@ -32,6 +32,7 @@ type CLI struct {
 
 	AlloySelector string `help:"Extra PromQL matchers selecting Alloy self-metrics, e.g. 'job=\"integrations/alloy\"'." default:""`
 	MimirURLRegex string `help:"Regex on the remote_write 'url' label that identifies Mimir endpoints." default:".*"`
+	Cluster       string `help:"Regex on the 'cluster' label, to size one or several clusters from a shared source such as the Mimir Alloy writes to." default:".*"`
 
 	ActiveSeries             float64       `help:"Active series before replication (0 = query)."`
 	SamplesPerSec            float64       `help:"Samples/s ingested (0 = query Alloy remote_write, else derive)."`
@@ -123,6 +124,9 @@ func (a *app) grouped(ctx context.Context, label, expr string) (map[string][2]fl
 	return out, nil
 }
 
+// clusterSel matches the cluster regex; ".*" also matches series without a cluster label.
+func clusterSel(cli *CLI) string { return fmt.Sprintf("cluster=~%q", cli.Cluster) }
+
 func sel(matchers ...string) string {
 	var m []string
 	for _, x := range matchers {
@@ -133,11 +137,18 @@ func sel(matchers ...string) string {
 	return "{" + strings.Join(m, ",") + "}"
 }
 
-// rwRate sums float samples + native histograms sent by remote_write. Separate selectors because
-// rate() drops __name__, so a name-regex selector errors with duplicate labelsets.
-func rwRate(by, sel string) string {
-	s := fmt.Sprintf("sum%s(rate(prometheus_remote_storage_samples_total%s[5m]))", by, sel)
-	h := fmt.Sprintf("sum%s(rate(prometheus_remote_storage_histograms_total%s[5m]))", by, sel)
+// Dedup keys. Alloy self-metrics are often scraped twice (integrations/alloy + a ServiceMonitor), and a
+// Prometheus HA pair reports everything twice; Mimir's HA tracker keeps one copy, so count one.
+const (
+	alloyKey = "cluster, pod, component_id"
+	promKey  = "cluster, namespace, job"
+)
+
+// rwRate sums float samples + native histograms sent by remote_write, one series per dedup key. Separate
+// selectors because rate() drops __name__, so a name-regex selector errors with duplicate labelsets.
+func rwRate(by, key, sel string) string {
+	s := fmt.Sprintf("sum%s(max by (%s, url) (rate(prometheus_remote_storage_samples_total%s[5m])))", by, key, sel)
+	h := fmt.Sprintf("sum%s(max by (%s, url) (rate(prometheus_remote_storage_histograms_total%s[5m])))", by, key, sel)
 	return fmt.Sprintf("%s + (%s or %s * 0)", s, h, s) // senders without the histograms counter add 0
 }
 
@@ -147,6 +158,7 @@ func gather(ctx context.Context, cli *CLI, a *app) (Inputs, error) {
 		return in, fmt.Errorf("replication-factor and retention-days must be >= 1")
 	}
 	mimirURL := fmt.Sprintf("url=~%q", cli.MimirURLRegex)
+	cl := clusterSel(cli)
 	var err error
 	steps := []struct {
 		dst  *Input
@@ -154,29 +166,32 @@ func gather(ctx context.Context, cli *CLI, a *app) (Inputs, error) {
 		qs   []string
 	}{
 		{&in.ActiveSeries, 0, []string{ // measured; overrides applied below
-			"sum(prometheus_tsdb_head_series)",
-			"sum(prometheus_remote_write_wal_storage_active_series" + sel(cli.AlloySelector) + ")",
+			// Alloy first: it scrapes once per cluster, while Prometheus pairs may cover only part of the targets.
+			"sum(max by (" + alloyKey + ") (prometheus_remote_write_wal_storage_active_series" + sel(cl, cli.AlloySelector) + "))",
+			"sum(max by (" + promKey + ") (prometheus_tsdb_head_series" + sel(cl) + "))",
 			fmt.Sprintf("sum(cortex_ingester_memory_series) / %d", in.RF),
 		}},
 		{&in.SamplesPerSec, 0, []string{
-			rwRate("", sel(mimirURL, cli.AlloySelector)),
+			rwRate("", alloyKey, sel(`container!="prometheus"`, cl, mimirURL, cli.AlloySelector)),
+			rwRate("", promKey, sel(`container="prometheus"`, cl, mimirURL)),
 			"sum(rate(cortex_distributor_received_samples_total[5m]))",
+			"sum(max by (" + promKey + ") (rate(prometheus_tsdb_head_samples_appended_total" + sel(cl) + "[5m])))",
 		}},
 		{&in.QPS, cli.QPS, []string{
 			// Frontend-only counter: per-route request metrics exist on every query component and would multi-count.
 			`sum(rate(cortex_query_frontend_queries_total{op=~"query|query_range"}[5m]))`,
-			`sum(rate(prometheus_http_requests_total{handler=~"/api/v1/query(_range)?"}[5m]))`,
+			"sum(rate(prometheus_http_requests_total" + sel(cl, `handler=~"/api/v1/query(_range)?"`) + "[5m]))",
 		}},
 		{&in.RulesPerSec, cli.RulesPerSec, []string{
 			"sum(rate(cortex_prometheus_rule_evaluations_total[5m]))",
-			"sum(rate(prometheus_rule_evaluations_total[5m]))",
+			"sum(max by (" + promKey + ") (sum by (" + promKey + ", pod) (rate(prometheus_rule_evaluations_total" + sel(cl) + "[5m]))))",
 		}},
 		{&in.AlertNotifPerSec, cli.AlertNotificationsPerSec, []string{
-			"sum(rate(alertmanager_alerts_received_total[5m]))",
+			"sum(max by (" + promKey + ", status) (rate(alertmanager_alerts_received_total" + sel(cl) + "[5m])))",
 			"sum(rate(cortex_alertmanager_alerts_received_total[5m]))",
 		}},
 		{&in.FiringAlerts, cli.FiringAlerts, []string{
-			"sum(alertmanager_alerts)",
+			"sum(max by (" + promKey + ", state) (alertmanager_alerts" + sel(cl) + "))",
 			"sum(cortex_alertmanager_alerts)",
 		}},
 	}
@@ -229,15 +244,16 @@ func run(ctx context.Context, cli *CLI, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	rwBy, err := a.grouped(ctx, "url", rwRate(" by (url) ", sel(cli.AlloySelector)))
+	cl := clusterSel(cli)
+	rwBy, err := a.grouped(ctx, "url", rwRate(" by (url) ", alloyKey, sel(cl, cli.AlloySelector)))
 	if err != nil {
 		return err
 	}
-	lokiEntries, err := a.grouped(ctx, "host", "rate(loki_write_sent_entries_total"+sel(cli.AlloySelector)+"[5m])")
+	lokiEntries, err := a.grouped(ctx, "host", "max by ("+alloyKey+", host) (rate(loki_write_sent_entries_total"+sel(cl, cli.AlloySelector)+"[5m]))")
 	if err != nil {
 		return err
 	}
-	lokiBytes, err := a.grouped(ctx, "host", "rate(loki_write_sent_bytes_total"+sel(cli.AlloySelector)+"[5m])")
+	lokiBytes, err := a.grouped(ctx, "host", "max by ("+alloyKey+", host) (rate(loki_write_sent_bytes_total"+sel(cl, cli.AlloySelector)+"[5m]))")
 	if err != nil {
 		return err
 	}
