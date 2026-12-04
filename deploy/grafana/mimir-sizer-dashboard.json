@@ -13,7 +13,7 @@
       },
       "id": 1,
       "options": {
-        "content": "Sizing per the [Mimir capacity planning guide](https://grafana.com/docs/mimir/latest/manage/run-production-environment/planning-capacity/). Measured inputs are **peaks over the dashboard time range**; unknown inputs are 0 — set the override variables for a new setup. Alloy tables need Alloy self-metrics in the selected datasource.",
+        "content": "Sizing per the [Mimir capacity planning guide](https://grafana.com/docs/mimir/latest/manage/run-production-environment/planning-capacity/). Measured inputs are **peaks over the dashboard time range**; unknown inputs are 0 — set the override variables for a new setup. Alloy tables need Alloy self-metrics in the selected datasource.\n\nBest source: the Mimir that Alloy writes to, filtered by **Cluster**. Inputs prefer Alloy remote_write, then Prometheus (HA pairs counted once), then Mimir's own metrics. Alloy self-metrics scraped twice are counted once per pod.",
         "mode": "markdown"
       },
       "title": "About",
@@ -575,7 +575,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (url) (rate(prometheus_remote_storage_samples_total{$alloy_selector}[5m])) + (sum by (url) (rate(prometheus_remote_storage_histograms_total{$alloy_selector}[5m])) or sum by (url) (rate(prometheus_remote_storage_samples_total{$alloy_selector}[5m])) * 0)",
+          "expr": "sum by (url) (max by (cluster, pod, component_id, url) (rate(prometheus_remote_storage_samples_total{cluster=~\"$cluster\",$alloy_selector}[5m]))) + (sum by (url) (max by (cluster, pod, component_id, url) (rate(prometheus_remote_storage_histograms_total{cluster=~\"$cluster\",$alloy_selector}[5m]))) or sum by (url) (max by (cluster, pod, component_id, url) (rate(prometheus_remote_storage_samples_total{cluster=~\"$cluster\",$alloy_selector}[5m]))) * 0)",
           "format": "table",
           "instant": true,
           "legendFormat": "",
@@ -587,7 +587,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max_over_time((sum by (url) (rate(prometheus_remote_storage_samples_total{$alloy_selector}[5m])) + (sum by (url) (rate(prometheus_remote_storage_histograms_total{$alloy_selector}[5m])) or sum by (url) (rate(prometheus_remote_storage_samples_total{$alloy_selector}[5m])) * 0))[$__range:1m])",
+          "expr": "max_over_time((sum by (url) (max by (cluster, pod, component_id, url) (rate(prometheus_remote_storage_samples_total{cluster=~\"$cluster\",$alloy_selector}[5m]))) + (sum by (url) (max by (cluster, pod, component_id, url) (rate(prometheus_remote_storage_histograms_total{cluster=~\"$cluster\",$alloy_selector}[5m]))) or sum by (url) (max by (cluster, pod, component_id, url) (rate(prometheus_remote_storage_samples_total{cluster=~\"$cluster\",$alloy_selector}[5m]))) * 0))[$__range:1m])",
           "format": "table",
           "instant": true,
           "legendFormat": "",
@@ -702,7 +702,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (host) (rate(loki_write_sent_entries_total{$alloy_selector}[5m]))",
+          "expr": "sum by (host) (max by (cluster, pod, component_id, host) (rate(loki_write_sent_entries_total{cluster=~\"$cluster\",$alloy_selector}[5m])))",
           "format": "table",
           "instant": true,
           "legendFormat": "",
@@ -714,7 +714,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max_over_time((sum by (host) (rate(loki_write_sent_entries_total{$alloy_selector}[5m])))[$__range:1m])",
+          "expr": "max_over_time((sum by (host) (max by (cluster, pod, component_id, host) (rate(loki_write_sent_entries_total{cluster=~\"$cluster\",$alloy_selector}[5m]))))[$__range:1m])",
           "format": "table",
           "instant": true,
           "legendFormat": "",
@@ -726,7 +726,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (host) (rate(loki_write_sent_bytes_total{$alloy_selector}[5m]))",
+          "expr": "sum by (host) (max by (cluster, pod, component_id, host) (rate(loki_write_sent_bytes_total{cluster=~\"$cluster\",$alloy_selector}[5m])))",
           "format": "table",
           "instant": true,
           "legendFormat": "",
@@ -738,7 +738,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max_over_time((sum by (host) (rate(loki_write_sent_bytes_total{$alloy_selector}[5m])))[$__range:1m])",
+          "expr": "max_over_time((sum by (host) (max by (cluster, pod, component_id, host) (rate(loki_write_sent_bytes_total{cluster=~\"$cluster\",$alloy_selector}[5m]))))[$__range:1m])",
           "format": "table",
           "instant": true,
           "legendFormat": "",
@@ -856,11 +856,41 @@
   "templating": {
     "list": [
       {
+        "description": "Best: the Mimir that Alloy writes to, for all clusters at once",
         "label": "Datasource",
         "name": "datasource",
         "query": "prometheus",
         "refresh": 1,
         "type": "datasource"
+      },
+      {
+        "allValue": ".*",
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "definition": "label_values(prometheus_remote_write_wal_storage_active_series, cluster)",
+        "description": "Clusters sized together; All = one shared Mimir",
+        "includeAll": true,
+        "label": "Cluster",
+        "multi": true,
+        "name": "cluster",
+        "query": {
+          "qryType": 1,
+          "query": "label_values(prometheus_remote_write_wal_storage_active_series, cluster)",
+          "refId": "PrometheusVariableQueryEditor-VariableQuery"
+        },
+        "refresh": 1,
+        "sort": 1,
+        "type": "query"
       },
       {
         "current": {
@@ -1029,13 +1059,13 @@
           "type": "prometheus",
           "uid": "${datasource}"
         },
-        "definition": "query_result(max_over_time((sum(prometheus_tsdb_head_series) or sum(prometheus_remote_write_wal_storage_active_series{$alloy_selector}) or sum(cortex_ingester_memory_series) / $rf)[$__range:1m]) or vector(0))",
+        "definition": "query_result(max_over_time((sum(max by (cluster, pod, component_id) (prometheus_remote_write_wal_storage_active_series{cluster=~\"$cluster\",$alloy_selector})) or sum(max by (cluster, namespace, job) (prometheus_tsdb_head_series{cluster=~\"$cluster\"})) or sum(cortex_ingester_memory_series) / $rf)[$__range:1m]) or vector(0))",
         "hide": 2,
         "label": "Measured active series",
         "name": "m_series",
         "query": {
           "qryType": 3,
-          "query": "query_result(max_over_time((sum(prometheus_tsdb_head_series) or sum(prometheus_remote_write_wal_storage_active_series{$alloy_selector}) or sum(cortex_ingester_memory_series) / $rf)[$__range:1m]) or vector(0))",
+          "query": "query_result(max_over_time((sum(max by (cluster, pod, component_id) (prometheus_remote_write_wal_storage_active_series{cluster=~\"$cluster\",$alloy_selector})) or sum(max by (cluster, namespace, job) (prometheus_tsdb_head_series{cluster=~\"$cluster\"})) or sum(cortex_ingester_memory_series) / $rf)[$__range:1m]) or vector(0))",
           "refId": "PrometheusVariableQueryEditor-VariableQuery"
         },
         "refresh": 2,
@@ -1047,13 +1077,13 @@
           "type": "prometheus",
           "uid": "${datasource}"
         },
-        "definition": "query_result(max_over_time((sum(rate(prometheus_remote_storage_samples_total{url=~\"$mimir_url_regex\",$alloy_selector}[5m])) + (sum(rate(prometheus_remote_storage_histograms_total{url=~\"$mimir_url_regex\",$alloy_selector}[5m])) or sum(rate(prometheus_remote_storage_samples_total{url=~\"$mimir_url_regex\",$alloy_selector}[5m])) * 0) or sum(rate(cortex_distributor_received_samples_total[5m])))[$__range:1m]) or vector(0))",
+        "definition": "query_result(max_over_time((sum(max by (cluster, pod, component_id, url) (rate(prometheus_remote_storage_samples_total{container!=\"prometheus\",cluster=~\"$cluster\",url=~\"$mimir_url_regex\",$alloy_selector}[5m]))) + (sum(max by (cluster, pod, component_id, url) (rate(prometheus_remote_storage_histograms_total{container!=\"prometheus\",cluster=~\"$cluster\",url=~\"$mimir_url_regex\",$alloy_selector}[5m]))) or sum(max by (cluster, pod, component_id, url) (rate(prometheus_remote_storage_samples_total{container!=\"prometheus\",cluster=~\"$cluster\",url=~\"$mimir_url_regex\",$alloy_selector}[5m]))) * 0) or sum(max by (cluster, namespace, job, url) (rate(prometheus_remote_storage_samples_total{container=\"prometheus\",cluster=~\"$cluster\",url=~\"$mimir_url_regex\"}[5m]))) + (sum(max by (cluster, namespace, job, url) (rate(prometheus_remote_storage_histograms_total{container=\"prometheus\",cluster=~\"$cluster\",url=~\"$mimir_url_regex\"}[5m]))) or sum(max by (cluster, namespace, job, url) (rate(prometheus_remote_storage_samples_total{container=\"prometheus\",cluster=~\"$cluster\",url=~\"$mimir_url_regex\"}[5m]))) * 0) or sum(rate(cortex_distributor_received_samples_total[5m])) or sum(max by (cluster, namespace, job) (rate(prometheus_tsdb_head_samples_appended_total{cluster=~\"$cluster\"}[5m]))))[$__range:1m]) or vector(0))",
         "hide": 2,
         "label": "Measured samples/s",
         "name": "m_samples",
         "query": {
           "qryType": 3,
-          "query": "query_result(max_over_time((sum(rate(prometheus_remote_storage_samples_total{url=~\"$mimir_url_regex\",$alloy_selector}[5m])) + (sum(rate(prometheus_remote_storage_histograms_total{url=~\"$mimir_url_regex\",$alloy_selector}[5m])) or sum(rate(prometheus_remote_storage_samples_total{url=~\"$mimir_url_regex\",$alloy_selector}[5m])) * 0) or sum(rate(cortex_distributor_received_samples_total[5m])))[$__range:1m]) or vector(0))",
+          "query": "query_result(max_over_time((sum(max by (cluster, pod, component_id, url) (rate(prometheus_remote_storage_samples_total{container!=\"prometheus\",cluster=~\"$cluster\",url=~\"$mimir_url_regex\",$alloy_selector}[5m]))) + (sum(max by (cluster, pod, component_id, url) (rate(prometheus_remote_storage_histograms_total{container!=\"prometheus\",cluster=~\"$cluster\",url=~\"$mimir_url_regex\",$alloy_selector}[5m]))) or sum(max by (cluster, pod, component_id, url) (rate(prometheus_remote_storage_samples_total{container!=\"prometheus\",cluster=~\"$cluster\",url=~\"$mimir_url_regex\",$alloy_selector}[5m]))) * 0) or sum(max by (cluster, namespace, job, url) (rate(prometheus_remote_storage_samples_total{container=\"prometheus\",cluster=~\"$cluster\",url=~\"$mimir_url_regex\"}[5m]))) + (sum(max by (cluster, namespace, job, url) (rate(prometheus_remote_storage_histograms_total{container=\"prometheus\",cluster=~\"$cluster\",url=~\"$mimir_url_regex\"}[5m]))) or sum(max by (cluster, namespace, job, url) (rate(prometheus_remote_storage_samples_total{container=\"prometheus\",cluster=~\"$cluster\",url=~\"$mimir_url_regex\"}[5m]))) * 0) or sum(rate(cortex_distributor_received_samples_total[5m])) or sum(max by (cluster, namespace, job) (rate(prometheus_tsdb_head_samples_appended_total{cluster=~\"$cluster\"}[5m]))))[$__range:1m]) or vector(0))",
           "refId": "PrometheusVariableQueryEditor-VariableQuery"
         },
         "refresh": 2,
@@ -1065,13 +1095,13 @@
           "type": "prometheus",
           "uid": "${datasource}"
         },
-        "definition": "query_result((vector($ov_qps) > 0) or max_over_time((sum(rate(cortex_query_frontend_queries_total{op=~\"query|query_range\"}[5m])) or sum(rate(prometheus_http_requests_total{handler=~\"/api/v1/query(_range)?\"}[5m])))[$__range:1m]) or vector(0))",
+        "definition": "query_result((vector($ov_qps) > 0) or max_over_time((sum(rate(cortex_query_frontend_queries_total{op=~\"query|query_range\"}[5m])) or sum(rate(prometheus_http_requests_total{cluster=~\"$cluster\",handler=~\"/api/v1/query(_range)?\"}[5m])))[$__range:1m]) or vector(0))",
         "hide": 2,
         "label": "Queries/s",
         "name": "qps",
         "query": {
           "qryType": 3,
-          "query": "query_result((vector($ov_qps) > 0) or max_over_time((sum(rate(cortex_query_frontend_queries_total{op=~\"query|query_range\"}[5m])) or sum(rate(prometheus_http_requests_total{handler=~\"/api/v1/query(_range)?\"}[5m])))[$__range:1m]) or vector(0))",
+          "query": "query_result((vector($ov_qps) > 0) or max_over_time((sum(rate(cortex_query_frontend_queries_total{op=~\"query|query_range\"}[5m])) or sum(rate(prometheus_http_requests_total{cluster=~\"$cluster\",handler=~\"/api/v1/query(_range)?\"}[5m])))[$__range:1m]) or vector(0))",
           "refId": "PrometheusVariableQueryEditor-VariableQuery"
         },
         "refresh": 2,
@@ -1083,13 +1113,13 @@
           "type": "prometheus",
           "uid": "${datasource}"
         },
-        "definition": "query_result((vector($ov_rules) > 0) or max_over_time((sum(rate(cortex_prometheus_rule_evaluations_total[5m])) or sum(rate(prometheus_rule_evaluations_total[5m])))[$__range:1m]) or vector(0))",
+        "definition": "query_result((vector($ov_rules) > 0) or max_over_time((sum(rate(cortex_prometheus_rule_evaluations_total[5m])) or sum(max by (cluster, namespace, job) (sum by (cluster, namespace, job, pod) (rate(prometheus_rule_evaluations_total{cluster=~\"$cluster\"}[5m])))))[$__range:1m]) or vector(0))",
         "hide": 2,
         "label": "Rule evals/s",
         "name": "rules",
         "query": {
           "qryType": 3,
-          "query": "query_result((vector($ov_rules) > 0) or max_over_time((sum(rate(cortex_prometheus_rule_evaluations_total[5m])) or sum(rate(prometheus_rule_evaluations_total[5m])))[$__range:1m]) or vector(0))",
+          "query": "query_result((vector($ov_rules) > 0) or max_over_time((sum(rate(cortex_prometheus_rule_evaluations_total[5m])) or sum(max by (cluster, namespace, job) (sum by (cluster, namespace, job, pod) (rate(prometheus_rule_evaluations_total{cluster=~\"$cluster\"}[5m])))))[$__range:1m]) or vector(0))",
           "refId": "PrometheusVariableQueryEditor-VariableQuery"
         },
         "refresh": 2,
@@ -1101,13 +1131,13 @@
           "type": "prometheus",
           "uid": "${datasource}"
         },
-        "definition": "query_result(max_over_time((sum(rate(alertmanager_alerts_received_total[5m])) or sum(rate(cortex_alertmanager_alerts_received_total[5m])))[$__range:1m]) or vector(0))",
+        "definition": "query_result(max_over_time((sum(max by (cluster, namespace, job, status) (rate(alertmanager_alerts_received_total{cluster=~\"$cluster\"}[5m]))) or sum(rate(cortex_alertmanager_alerts_received_total[5m])))[$__range:1m]) or vector(0))",
         "hide": 2,
         "label": "Alert notifications/s",
         "name": "notifications",
         "query": {
           "qryType": 3,
-          "query": "query_result(max_over_time((sum(rate(alertmanager_alerts_received_total[5m])) or sum(rate(cortex_alertmanager_alerts_received_total[5m])))[$__range:1m]) or vector(0))",
+          "query": "query_result(max_over_time((sum(max by (cluster, namespace, job, status) (rate(alertmanager_alerts_received_total{cluster=~\"$cluster\"}[5m]))) or sum(rate(cortex_alertmanager_alerts_received_total[5m])))[$__range:1m]) or vector(0))",
           "refId": "PrometheusVariableQueryEditor-VariableQuery"
         },
         "refresh": 2,
@@ -1119,13 +1149,13 @@
           "type": "prometheus",
           "uid": "${datasource}"
         },
-        "definition": "query_result(max_over_time((sum(alertmanager_alerts) or sum(cortex_alertmanager_alerts))[$__range:1m]) or vector(0))",
+        "definition": "query_result(max_over_time((sum(max by (cluster, namespace, job, state) (alertmanager_alerts{cluster=~\"$cluster\"})) or sum(cortex_alertmanager_alerts))[$__range:1m]) or vector(0))",
         "hide": 2,
         "label": "Firing alerts",
         "name": "firing_alerts",
         "query": {
           "qryType": 3,
-          "query": "query_result(max_over_time((sum(alertmanager_alerts) or sum(cortex_alertmanager_alerts))[$__range:1m]) or vector(0))",
+          "query": "query_result(max_over_time((sum(max by (cluster, namespace, job, state) (alertmanager_alerts{cluster=~\"$cluster\"})) or sum(cortex_alertmanager_alerts))[$__range:1m]) or vector(0))",
           "refId": "PrometheusVariableQueryEditor-VariableQuery"
         },
         "refresh": 2,

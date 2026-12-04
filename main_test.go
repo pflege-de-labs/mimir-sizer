@@ -63,7 +63,7 @@ func TestRunAgainstFakeProm(t *testing.T) {
 		switch {
 		case strings.Contains(q, "wal_storage_active_series"):
 			res = `{"metric":{},"value":[1,"600000"]}`
-		case strings.HasPrefix(q, "max_over_time((sum(rate(prometheus_remote_storage_samples_total"):
+		case strings.HasPrefix(q, "max_over_time((sum(max by (cluster, pod, component_id, url) (rate(prometheus_remote_storage_samples_total{container!=\"prometheus\""):
 			res = `{"metric":{},"value":[1,"20000"]}`
 		case strings.Contains(q, "sum by (url)"):
 			res = `{"metric":{"url":"http://mimir/api/v1/push"},"value":[1,"20000"]}`
@@ -76,7 +76,7 @@ func TestRunAgainstFakeProm(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	whatIf := &CLI{PromURL: srv.URL, Tenant: "t1", Window: "24h", MimirURLRegex: ".*", ReplicationFactor: 3, RetentionDays: 365, ActiveSeries: 1.2e6}
+	whatIf := &CLI{PromURL: srv.URL, Tenant: "t1", Window: "24h", MimirURLRegex: ".*", Cluster: ".*", ReplicationFactor: 3, RetentionDays: 365, ActiveSeries: 1.2e6}
 	in, err := gather(context.Background(), whatIf, &app{prom: newPromClient(srv.URL, "t1", "", "", ""), window: "24h"})
 	if err != nil || in.ScrapeIntervalSec.V != 30 || in.SamplesPerSec.V != 40000 {
 		t.Fatalf("what-if override: interval %v samples %v err %v, want 30 / 40000", in.ScrapeIntervalSec.V, in.SamplesPerSec.V, err)
@@ -87,13 +87,13 @@ func TestRunAgainstFakeProm(t *testing.T) {
 		t.Fatalf("both flags: interval %v err %v, want 12", in.ScrapeIntervalSec.V, err)
 	}
 
-	cli := &CLI{PromURL: srv.URL, Tenant: "t1", Window: "24h", MimirURLRegex: ".*", ReplicationFactor: 3, RetentionDays: 365, QPS: 10}
+	cli := &CLI{PromURL: srv.URL, Tenant: "t1", Window: "24h", MimirURLRegex: ".*", Cluster: ".*", ReplicationFactor: 3, RetentionDays: 365, QPS: 10}
 	var out bytes.Buffer
 	if err := run(context.Background(), cli, &out); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"| Active series (before replication) | 600,000 | peak 24h: `sum(prometheus_remote_write_wal_storage_active_series{})`",
+		"| Active series (before replication) | 600,000 | peak 24h: `sum(max by (cluster, pod, component_id) (prometheus_remote_write_wal_storage_active_series{cluster=~\".*\"}))`",
 		"| Scrape interval (s) | 30 | derived",
 		"| http://mimir/api/v1/push | 20,000 | 20,000 |",
 		"| loki:3100 | 1,500 | 1,500 | 3.00 | 3.00 |",

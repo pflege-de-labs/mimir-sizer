@@ -30,13 +30,19 @@ the report states the source of each value.
 
 | Input | Queries, in order |
 |---|---|
-| Active series | `prometheus_tsdb_head_series`, Alloy `prometheus_remote_write_wal_storage_active_series`, Mimir `cortex_ingester_memory_series / RF` |
-| Samples/s | Alloy `prometheus_remote_storage_{samples,histograms}_total` (filtered by `--mimir-url-regex`), Mimir `cortex_distributor_received_samples_total`; else `series / scrape interval` |
+| Active series | Alloy `prometheus_remote_write_wal_storage_active_series`, `prometheus_tsdb_head_series`, Mimir `cortex_ingester_memory_series / RF` |
+| Samples/s | Alloy `prometheus_remote_storage_{samples,histograms}_total` (filtered by `--mimir-url-regex`), the same for Prometheus remote_write, Mimir `cortex_distributor_received_samples_total`, `prometheus_tsdb_head_samples_appended_total`; else `series / scrape interval` |
 | Scrape interval | flag; else measured `series / samples/s`; else 15s. Overriding series or samples/s rescales the other with this interval |
 | Queries/s | Mimir `cortex_query_frontend_queries_total{op=~"query\|query_range"}`, Prometheus `prometheus_http_requests_total` |
 | Rule evals/s | `cortex_prometheus_rule_evaluations_total`, `prometheus_rule_evaluations_total` |
 | Alerts | `alertmanager_alerts_received_total`, `alertmanager_alerts` (and `cortex_` variants) |
 | Cache evictions | `memcached_items_evicted_total` |
+
+Alloy comes first because it scrapes each target once per cluster. Duplicates are counted once: Alloy self-metrics
+per `(cluster, pod, component_id)` (they are often scraped twice, by `integrations/alloy` and a ServiceMonitor),
+Prometheus HA pairs per `(cluster, namespace, job)` (Mimir's HA tracker keeps one replica).
+`--cluster` (dashboard: **Cluster**) is a regex on the `cluster` label, so one source such as the Mimir Alloy writes to
+can size one cluster or all of them together; `.*` also matches series without the label.
 
 Alloy throughput needs Alloy's own metrics in the queried source (`prometheus.exporter.self` or a scrape of
 `:12345/metrics`). Narrow them with `--alloy-selector 'job="integrations/alloy"'`.
@@ -63,7 +69,7 @@ kubectl apply -k deploy/grafana   # ConfigMap (sidecar label grafana_dashboard=1
 
 - Inputs that are neither set nor found are `0` (shown as `unknown`), so e.g. querier sizing comes out as 0.
   Set `--qps` for a new setup.
-- HA Prometheus pairs or duplicate Alloy scrapes double-count active series and samples/s.
+- Dedup assumes the label names above. A Prometheus pair without `namespace`/`job`, or Alloy without `pod`, is summed.
 - Ratios are the doc's minimums for one tenant and default config. The `+50%` columns add the doc's headroom for traffic peaks.
   Ruler is sized for internal mode. Store-gateway disk scales with `--retention-days` and the scrape interval
   (about 13 GB per 1M series at 15s/365d).
