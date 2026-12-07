@@ -7,6 +7,8 @@ Scripts that turn measured inputs into the recommendations in the Confluence wri
 python3 plan/mimir.py   # Mimir pods per component, node packing on the current clusters
 python3 plan/loki.py    # log volume, Loki pods, object storage
 python3 plan/eks.py     # Mimir + Loki + Grafana on one EKS cluster: node pools, monthly cost 1 AZ / 3 AZ
+python3 plan/saas.py    # SaaS list prices (Datadog, Grafana Cloud, AWS managed, New Relic, Dynatrace)
+python3 plan/central.py # central OSS stack in the management cluster: Mimir, Thanos, VictoriaMetrics resources
 ```
 
 Each script asserts that its pods fit the nodes it proposes. Update the input constants at the
