@@ -1,0 +1,55 @@
+@startuml deployment-3az
+!include <C4/C4_Deployment>
+LAYOUT_LEFT_RIGHT()
+title Deployment, 3 AZ (scenario B): +$389/month cross-AZ, survives one AZ outage
+
+System_Ext(alloy, "Alloy (x3 SysEleven clusters)")
+Person(eng, "Engineers / on-call")
+
+Deployment_Node(region, "AWS eu-central-1") {
+  Container(alb, "ALB", "spans all AZs", "cross-zone to targets is free")
+  ContainerDb(s3, "S3", "regional", "blocks, chunks, index")
+  Deployment_Node(eks, "EKS cluster", "control plane $73/month") {
+    Deployment_Node(azC, "AZ c") {
+      Deployment_Node(sfC, "stateful: 2x m7g.2xlarge", "Savings Plan or on-demand, gp3 PVCs") {
+        Container(zoneC, "zone-c replicas", "Mimir, Loki", "same set as zone a")
+      }
+    }
+    Deployment_Node(azB, "AZ b") {
+      Deployment_Node(sfB, "stateful: 2x m7g.2xlarge", "Savings Plan or on-demand, gp3 PVCs") {
+        Container(zoneB, "zone-b replicas", "Mimir, Loki", "same set as zone a")
+      }
+    }
+    Deployment_Node(azA, "AZ a") {
+      Deployment_Node(sfA, "stateful: 2x m7g.2xlarge", "Savings Plan or on-demand, gp3 PVCs") {
+        Container(zoneA, "zone-a replicas", "Mimir, Loki", "Mimir: 2 ingesters, store-gateway, alertmanager, memcached; Loki: ingester")
+      }
+    }
+    Deployment_Node(single, "single/2-replica stateful pods", "scheduler picks the AZ; PVC pins it") {
+      Container(pinned, "compactors, Loki index-gateway, grafana-db (CNPG)", "", "compact and read index in S3; compactor work pauses while its AZ is down; CNPG fails over")
+    }
+    Deployment_Node(karp, "stateless: Karpenter pool, 3x m7g.2xlarge baseline", "Spot with on-demand fallback, spread over AZs") {
+      Container(stateless, "stateless pods", "Mimir, Loki, Grafana", "gateways, distributors, frontends, queriers, rulers, Grafana, valkey")
+    }
+  }
+}
+
+Rel(alloy, alb, "push", "HTTPS")
+Rel(eng, alb, "Grafana", "HTTPS")
+Rel(alb, stateless, "")
+Rel(stateless, zoneA, "write x3", "gRPC")
+Rel(stateless, zoneB, "write x3", "gRPC")
+Rel(stateless, zoneC, "write x3", "gRPC")
+Rel(zoneA, s3, "flush")
+Rel(zoneB, s3, "flush")
+Rel(zoneC, s3, "flush")
+Rel(pinned, s3, "")
+
+note as N1
+  2 of 3 write replicas cross an AZ: ~19 TB/month x $0.02/GB = ~$389.
+  Assumes gRPC compression distributor->ingester (unverified).
+  Gateway->distributor stays in-zone only with topology-aware routing.
+  AZ outage: writes, reads, alerting keep quorum 2/3;
+  1/3 query capacity and caches lost until Karpenter reschedules.
+end note
+@enduml

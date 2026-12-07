@@ -6,7 +6,7 @@ Scripts that turn measured inputs into the recommendations in the Confluence wri
 ```sh
 python3 plan/mimir.py   # Mimir pods per component, node packing on the current clusters
 python3 plan/loki.py    # log volume, Loki pods, object storage
-python3 plan/eks.py     # Mimir + Loki on one EKS cluster: node pools, rough monthly cost
+python3 plan/eks.py     # Mimir + Loki + Grafana on one EKS cluster: node pools, monthly cost 1 AZ / 3 AZ
 ```
 
 Each script asserts that its pods fit the nodes it proposes. Update the input constants at the
@@ -37,5 +37,15 @@ log lines, the unit the Loki sizing table and `ingestion_rate_mb` use.
   +50% memory and disk headroom. Components below 0.5 core get an HA floor of replicas.
 - Loki: [sizing](https://grafana.com/docs/loki/latest/setup/size/). Our volume is about 50 times below the smallest tier,
   so the Loki plan is an HA floor and not taken from a formula.
-- EKS: allocatable and prices in `eks.py` are estimates marked `shortcut:`. Check them before
-  you order capacity.
+- EKS: prices from the AWS Pricing Calculator (eu-central-1, 2026-12-07); `eks.py` asserts scenario B
+  against the four estimates. Allocatable and S3 request counts are estimates marked `shortcut:`.
+  Check them before you order capacity.
+
+## Architecture
+
+C4 views of the EKS target, sources in [`docs/diagrams`](../docs/diagrams):
+
+![Context](../docs/diagrams/context.svg)
+![Containers](../docs/diagrams/container.svg)
+![Deployment, 3 AZ](../docs/diagrams/deployment-3az.svg)
+![Deployment, 1 AZ](../docs/diagrams/deployment-1az.svg)

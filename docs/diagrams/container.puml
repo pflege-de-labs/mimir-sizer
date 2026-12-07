@@ -1,0 +1,66 @@
+@startuml container
+!include <C4/C4_Container>
+LAYOUT_LEFT_RIGHT()
+title Containers (C4 L2): observability stack on EKS
+
+System_Ext(alloy, "Alloy (x3 clusters)", "SysEleven: production, staging, management")
+Person(eng, "Engineers / on-call")
+System_Ext(oldds, "Remaining SysEleven datasources", "Prometheus, MySQL staging")
+System_Ext(notify, "Notification channels", "unverified")
+
+System_Boundary(aws, "AWS eu-central-1") {
+  Container(alb, "Application Load Balancer", "AWS ALB", "TLS, host routing; cross-zone to targets")
+  ContainerDb(s3, "S3 buckets", "Amazon S3", "Mimir blocks, ruler/alertmanager state; Loki chunks and TSDB index")
+  System_Boundary(eks, "EKS cluster") {
+    Container_Boundary(mimir, "Mimir (RF3, zone-aware)") {
+      Container(mgw, "gateway + distributor", "nginx, Go", "2 + 3 pods; validates, shards, replicates x3")
+      Container(ming, "ingester", "Go, gp3 PVC", "6 pods, 2 per AZ; WAL + 2h head blocks")
+      Container(mread, "query-frontend, scheduler, querier", "Go", "2 + 2 + 4 pods; Karpenter scales queriers")
+      Container(msg, "store-gateway", "Go, gp3 PVC", "3 pods, 1 per AZ")
+      Container(mcomp, "compactor", "Go, gp3 PVC", "1 pod; merges blocks, retention")
+      Container(mrule, "ruler", "Go", "2 pods; evaluates rules with internal querier")
+      Container(mam, "alertmanager", "Go", "3 pods, 1 per AZ")
+      ContainerDb(mcache, "memcached", "chunks, index, results, metadata", "")
+    }
+    Container_Boundary(loki, "Loki (RF3)") {
+      Container(lgw, "gateway + distributor", "nginx, Go", "2 + 2 pods")
+      Container(ling, "ingester", "Go, gp3 PVC", "3 pods, 1 per AZ")
+      Container(lread, "query-frontend, scheduler, querier", "Go", "2 + 2 + 3 pods; queriers read chunks from S3")
+      Container(lidx, "index-gateway", "Go, gp3 PVC", "2 pods")
+      Container(lcomp, "compactor", "Go, gp3 PVC", "1 pod; retention")
+      Container(lrule, "ruler", "Go", "1 pod; alert target unverified")
+    }
+    Container_Boundary(graf, "Grafana") {
+      Container(grafana, "Grafana", "grafana-operator", "2 pods")
+      ContainerDb(gdb, "grafana-db", "CNPG PostgreSQL", "2 instances")
+      ContainerDb(valkey, "valkey", "cache", "1 pod")
+    }
+  }
+}
+
+Rel(alloy, alb, "remote_write / push", "HTTPS")
+Rel(eng, alb, "Grafana UI", "HTTPS")
+Rel(alb, mgw, "/api/v1/push")
+Rel(alb, lgw, "/loki/api/v1/push")
+Rel(alb, grafana, "UI")
+Rel(mgw, ming, "write x3", "gRPC")
+Rel(lgw, ling, "write x3", "gRPC")
+Rel(ming, s3, "upload blocks")
+Rel(ling, s3, "flush chunks")
+Rel(mread, ming, "recent data", "gRPC")
+Rel(mread, msg, "older blocks", "gRPC")
+Rel(msg, s3, "read blocks")
+Rel(mcomp, s3, "compact")
+Rel(mread, mcache, "results")
+Rel(lread, ling, "recent logs", "gRPC")
+Rel(lread, lidx, "index", "gRPC")
+Rel(lidx, s3, "read index")
+Rel(lcomp, s3, "compact, delete")
+Rel(mrule, mam, "alerts")
+Rel(mam, notify, "notify")
+Rel(grafana, mread, "PromQL", "HTTP, in-cluster")
+Rel(grafana, lread, "LogQL", "HTTP, in-cluster")
+Rel(grafana, gdb, "state", "PostgreSQL")
+Rel(grafana, valkey, "cache")
+Rel(grafana, oldds, "queries", "internet")
+@enduml
