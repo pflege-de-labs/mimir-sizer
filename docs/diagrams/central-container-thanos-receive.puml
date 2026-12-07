@@ -1,0 +1,41 @@
+@startuml central-container-thanos-receive
+!include <C4/C4_Container>
+LAYOUT_LEFT_RIGHT()
+title Containers (C4 L2): Thanos Receive + Loki in the management cluster
+
+System_Ext(alloy, "Alloy (x3 clusters)", "production, staging, management")
+Person(eng, "Engineers / on-call")
+System_Ext(notify, "Notification channels", "unverified")
+ContainerDb(objs, "Object storage bucket", "SysEleven S3", "TSDB blocks; downsampling adds up to ~3x")
+
+System_Boundary(mgmt, "Management cluster, new 6 x 8 vCPU / 32 GiB node pool") {
+  Container(ing, "Ingress", "existing ingress controller", "TLS, host routing")
+  Container_Boundary(thanos, "Thanos (44 CPU / 160 GiB with Loki)") {
+    Container(recv, "receive", "Go, volume", "6 pods, RF3, ketama hashring; sized like Mimir ingesters (estimate)")
+    Container(qfe, "query-frontend + query", "Go", "2 + 2 pods")
+    Container(store, "store gateway", "Go, volume", "2 pods")
+    Container(comp, "compactor", "Go, volume", "2 pods, one per retention class; downsampling")
+    Container(rule, "ruler + alertmanager", "Go", "2 + 3 pods")
+    ContainerDb(cache, "memcached", "index and results cache", "2 pods")
+  }
+  Container(loki, "Loki (distributed, RF3)", "Go", "same as the Mimir + Loki option")
+  Container(grafana, "Grafana", "grafana-operator, existing", "")
+}
+
+Rel(alloy, ing, "remote_write / push", "HTTPS")
+Rel(eng, ing, "Grafana UI", "HTTPS")
+Rel(ing, recv, "/api/v1/receive")
+Rel(ing, loki, "/loki/api/v1/push")
+Rel(ing, grafana, "UI")
+Rel(recv, objs, "upload 2h blocks")
+Rel(qfe, recv, "recent data", "gRPC StoreAPI")
+Rel(qfe, store, "older blocks", "gRPC StoreAPI")
+Rel(qfe, cache, "cache")
+Rel(store, objs, "read blocks")
+Rel(comp, objs, "compact, downsample, retention")
+Rel(rule, qfe, "evaluate rules")
+Rel(rule, notify, "notify")
+Rel(loki, objs, "chunks, index")
+Rel(grafana, qfe, "PromQL", "HTTP, in-cluster")
+Rel(grafana, loki, "LogQL", "HTTP, in-cluster")
+@enduml

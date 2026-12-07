@@ -1,0 +1,41 @@
+@startuml central-container-thanos-sidecar
+!include <C4/C4_Container>
+LAYOUT_LEFT_RIGHT()
+title Containers (C4 L2): Thanos Sidecar + Loki, query centrally in the management cluster
+
+Person(eng, "Engineers / on-call")
+System_Ext(notify, "Notification channels", "unverified")
+ContainerDb(objs, "Object storage bucket", "SysEleven S3", "TSDB blocks; downsampling adds up to ~3x")
+
+System_Boundary(app, "Each cluster: production, staging, management") {
+  Container(prom, "Prometheus HA pairs + thanos-sidecar", "existing kube-prometheus-stack", "system + extended pairs; scrape, rules, local alertmanager")
+  Container(alloy, "Alloy", "existing", "logs only in this option")
+}
+
+System_Boundary(mgmt, "Management cluster, new 3 x 8 vCPU / 32 GiB node pool") {
+  Container(ing, "Ingress", "existing ingress controller", "TLS, host routing")
+  Container_Boundary(thanos, "Thanos (20.6 CPU / 77 GiB with Loki)") {
+    Container(qfe, "query-frontend + query", "Go", "2 + 2 pods; dedups HA pairs at query time")
+    Container(store, "store gateway", "Go, volume", "2 pods")
+    Container(comp, "compactor", "Go, volume", "2 pods, one per retention class")
+    ContainerDb(cache, "memcached", "index and results cache", "2 pods")
+  }
+  Container(loki, "Loki (distributed, RF3)", "Go", "same as the Mimir + Loki option")
+  Container(grafana, "Grafana", "grafana-operator, existing", "")
+}
+
+Rel(prom, objs, "sidecar uploads 2h blocks", "HTTPS")
+Rel(prom, notify, "alerts stay local")
+Rel(alloy, ing, "push logs", "HTTPS")
+Rel(eng, ing, "Grafana UI", "HTTPS")
+Rel(ing, loki, "/loki/api/v1/push")
+Rel(ing, grafana, "UI")
+Rel(qfe, prom, "last ~2h", "gRPC StoreAPI, cross-cluster")
+Rel(qfe, store, "older blocks", "gRPC StoreAPI")
+Rel(qfe, cache, "cache")
+Rel(store, objs, "read blocks")
+Rel(comp, objs, "compact, downsample, retention")
+Rel(loki, objs, "chunks, index")
+Rel(grafana, qfe, "PromQL", "HTTP, in-cluster")
+Rel(grafana, loki, "LogQL", "HTTP, in-cluster")
+@enduml

@@ -1,0 +1,36 @@
+@startuml central-container-victoria
+!include <C4/C4_Container>
+LAYOUT_LEFT_RIGHT()
+title Containers (C4 L2): VictoriaMetrics + VictoriaLogs in the management cluster
+
+System_Ext(alloy, "Alloy (x3 clusters)", "writes every sample and log line to both copies")
+Person(eng, "Engineers / on-call")
+System_Ext(notify, "Notification channels", "unverified")
+System_Ext(objs, "SysEleven S3", "optional vmbackup target")
+
+System_Boundary(mgmt, "Management cluster, new 2 x 8 vCPU / 32 GiB node pool") {
+  Container(ing, "Ingress", "existing ingress controller", "TLS, host routing")
+  Container_Boundary(vm, "Victoria stack, 13.3 CPU / 50 GiB est.") {
+    ContainerDb(vmprod, "victoriametrics prod", "single-node, volume", "2 independent copies; 365 d; ~1 TB each")
+    ContainerDb(vmnon, "victoriametrics non-prod", "single-node, volume", "2 independent copies; 30 d; ~0.1 TB each")
+    ContainerDb(vlogs, "victorialogs", "single-node, volume", "2 independent copies; 90 d; ~0.5 TB each; Alloy pushes logs via ingress")
+    Container(vmauth, "vmauth", "Go", "query routing and failover between copies; not sized")
+    Container(vmalert, "vmalert + alertmanager", "Go", "2 + 3 pods")
+  }
+  Container(grafana, "Grafana", "grafana-operator, existing", "VictoriaLogs datasource plugin")
+}
+
+Rel(alloy, ing, "remote_write x2 / push x2", "HTTPS")
+Rel(eng, ing, "Grafana UI", "HTTPS")
+Rel(ing, vlogs, "")
+Rel(ing, vmnon, "staging, management")
+Rel(ing, vmprod, "production")
+Rel(ing, grafana, "UI")
+Rel(grafana, vmauth, "MetricsQL / LogsQL", "HTTP, in-cluster")
+Rel(vmauth, vmprod, "query")
+Rel(vmauth, vmnon, "query")
+Rel(vmauth, vlogs, "query")
+Rel(vmalert, vmauth, "evaluate rules")
+Rel(vmalert, notify, "notify")
+Rel(vmprod, objs, "vmbackup, optional")
+@enduml

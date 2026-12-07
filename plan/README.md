@@ -51,3 +51,11 @@ C4 views of the EKS target, sources in [`docs/diagrams`](../docs/diagrams):
 ![Containers](../docs/diagrams/container.svg)
 ![Deployment, 3 AZ](../docs/diagrams/deployment-3az.svg)
 ![Deployment, 1 AZ](../docs/diagrams/deployment-1az.svg)
+
+C4 views of the self-hosted central stack in the SysEleven management cluster (`central.py`):
+
+![Context, central stack](../docs/diagrams/central-context.svg)
+![Containers, Mimir + Loki](../docs/diagrams/central-container-mimir-loki.svg)
+![Containers, Thanos Receive + Loki](../docs/diagrams/central-container-thanos-receive.svg)
+![Containers, Thanos Sidecar + Loki](../docs/diagrams/central-container-thanos-sidecar.svg)
+![Containers, VictoriaMetrics + VictoriaLogs](../docs/diagrams/central-container-victoria.svg)
