@@ -77,4 +77,4 @@ kubectl apply -k deploy/grafana   # ConfigMap (sidecar label grafana_dashboard=1
 ## Sizing plan
 
 `plan/` holds the scripts behind the concrete plan for our clusters: Mimir and Loki pods per component, node
-packing, and an EKS variant with rough cost. See [plan/README.md](plan/README.md).
+packing, and an EKS variant with cost checked against the AWS Pricing Calculator, and C4 diagrams. See [plan/README.md](plan/README.md).

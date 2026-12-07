@@ -1,0 +1,22 @@
+@startuml context
+!include <C4/C4_Context>
+LAYOUT_LEFT_RIGHT()
+title System context (C4 L1): metrics and logs on EKS, target state
+
+Person(eng, "Engineers / on-call", "Dashboards, Explore, alerts")
+System_Ext(sys11, "SysEleven Kubernetes clusters", "production, staging, management; one Alloy per cluster scrapes metrics and tails logs")
+System(obs, "Observability stack on EKS", "Mimir (metrics), Loki (logs), Grafana; eu-central-1")
+System_Ext(s3, "Amazon S3", "Mimir blocks, Loki chunks and index")
+System_Ext(idp, "OAuth identity provider", "Grafana generic_oauth login")
+System_Ext(oldds, "Remaining SysEleven datasources", "Per-cluster Prometheus, MySQL staging")
+System_Ext(notify, "Notification channels", "Alertmanager receivers; unverified: none configured in cc-gitops today")
+System_Ext(b2, "Backup storage", "Grafana DB backups; today Backblaze B2, target unverified")
+
+Rel(sys11, obs, "remote_write metrics, push logs", "HTTPS via internet; SysEleven egress")
+Rel(eng, obs, "Uses Grafana", "HTTPS")
+Rel(obs, idp, "Authenticates users", "OIDC")
+Rel(obs, s3, "Stores and reads blocks/chunks", "HTTPS")
+Rel(obs, oldds, "Grafana queries", "HTTPS/MySQL via internet")
+Rel(obs, notify, "Sends alerts")
+Rel(obs, b2, "Backs up Grafana DB", "barman, HTTPS")
+@enduml
