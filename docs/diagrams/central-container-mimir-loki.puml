@@ -1,0 +1,51 @@
+@startuml central-container-mimir-loki
+!include <C4/C4_Container>
+LAYOUT_LEFT_RIGHT()
+title Containers (C4 L2): Mimir + Loki in the management cluster
+
+System_Ext(alloy, "Alloy (x3 clusters)", "production, staging, management")
+Person(eng, "Engineers / on-call")
+System_Ext(notify, "Notification channels", "unverified")
+ContainerDb(objs, "Object storage buckets", "SysEleven S3", "Mimir blocks, Loki chunks and index; 1.9 + 0.66 TB")
+
+System_Boundary(mgmt, "Management cluster, new 7 x 8 vCPU / 32 GiB node pool") {
+  Container(ing, "Ingress", "existing ingress controller", "TLS, host routing")
+  Container_Boundary(mimir, "Mimir (RF3, zone-aware, 51.6 CPU / 178 GiB with Loki)") {
+    Container(mgw, "gateway + distributor", "nginx, Go", "2 + 3 pods; replicates x3")
+    Container(ming, "ingester", "Go, volume", "6 pods; WAL + 2h head blocks")
+    Container(mread, "query-frontend, scheduler, querier", "Go", "2 + 2 + 4 pods")
+    Container(msg, "store-gateway", "Go, volume", "3 pods")
+    Container(mcomp, "compactor", "Go, volume", "1 pod; retention per tenant (365 d / 30 d)")
+    Container(mrule, "ruler + alertmanager", "Go", "2 + 3 pods")
+    ContainerDb(mcache, "memcached", "chunks, index, results, metadata", "")
+  }
+  Container_Boundary(loki, "Loki (distributed, RF3)") {
+    Container(lgw, "gateway + distributor", "nginx, Go", "2 + 2 pods")
+    Container(ling, "ingester", "Go, volume", "3 pods")
+    Container(lread, "query path + index-gateway", "Go", "2 + 2 + 3 + 2 pods")
+    Container(lcomp, "compactor", "Go, volume", "1 pod; retention 90 d / 30 d")
+  }
+  Container(grafana, "Grafana", "grafana-operator, existing", "")
+}
+
+Rel(alloy, ing, "remote_write / push", "HTTPS")
+Rel(eng, ing, "Grafana UI", "HTTPS")
+Rel(ing, mgw, "/api/v1/push")
+Rel(ing, lgw, "/loki/api/v1/push")
+Rel(ing, grafana, "UI")
+Rel(mgw, ming, "write x3", "gRPC")
+Rel(lgw, ling, "write x3", "gRPC")
+Rel(ming, objs, "upload blocks")
+Rel(ling, objs, "flush chunks")
+Rel(mread, ming, "recent data", "gRPC")
+Rel(mread, msg, "older blocks", "gRPC")
+Rel(msg, objs, "read blocks")
+Rel(mcomp, objs, "compact, delete")
+Rel(mread, mcache, "cache")
+Rel(lread, ling, "recent logs", "gRPC")
+Rel(lread, objs, "chunks, index")
+Rel(lcomp, objs, "compact, delete")
+Rel(mrule, notify, "notify")
+Rel(grafana, mread, "PromQL", "HTTP, in-cluster")
+Rel(grafana, lread, "LogQL", "HTTP, in-cluster")
+@enduml

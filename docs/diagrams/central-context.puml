@@ -1,0 +1,20 @@
+@startuml central-context
+!include <C4/C4_Context>
+LAYOUT_LEFT_RIGHT()
+title System context (C4 L1): central stack in the SysEleven management cluster, all options
+
+Person(eng, "Engineers / on-call", "Dashboards, Explore, alerts")
+System_Ext(apps, "Production and staging clusters", "SysEleven; one Alloy per cluster; Prometheus pairs stay only in the Thanos Sidecar option")
+System(obs, "Central observability stack", "Management cluster: Mimir/Loki, Thanos/Loki or VictoriaMetrics/VictoriaLogs; existing Grafana")
+System_Ext(objs, "SysEleven Object Storage", "S3 API; blocks and chunks; not used by VictoriaMetrics/VictoriaLogs except backups")
+System_Ext(vols, "SysEleven Volume Storage", "Cinder volumes for PVCs; VictoriaMetrics/VictoriaLogs keep all data here")
+System_Ext(idp, "OAuth identity provider", "Grafana login")
+System_Ext(notify, "Notification channels", "Alertmanager receivers; unverified")
+
+Rel(apps, obs, "remote_write metrics, push logs", "HTTPS inside SysEleven; egress if separate projects (unverified)")
+Rel(eng, obs, "Uses Grafana", "HTTPS")
+Rel(obs, objs, "Stores and reads blocks/chunks", "HTTPS")
+Rel(obs, vols, "Writes WAL, caches, TSDB", "block device")
+Rel(obs, idp, "Authenticates users", "OIDC")
+Rel(obs, notify, "Sends alerts")
+@enduml
